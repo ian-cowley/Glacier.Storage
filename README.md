@@ -69,6 +69,7 @@ See [docs/benchmarks.md](docs/benchmarks.md) for full details and reproduction c
 - [User Manual](docs/manual.md) — `TableStore`, `BufferPool`, `SlottedPage`, `WalTransactionEngine`, `WalRecovery`, `AlpCompressor`, and `FastLanesBitUnpacker`
 - [Architecture](docs/architecture.md) — Aligned slab tiers, `ClockProPolicy` / `TwoQueuePolicy` state machines, lock-split WAL flush, and ALP layout
 - [Benchmarks](docs/benchmarks.md) — Complete `--run-direct` benchmark table
+- [Changelog](CHANGELOG.md) — Release history from `v1.0.0` through `v1.1.1`
 
 ## License & Credits
 
