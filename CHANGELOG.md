@@ -2,6 +2,10 @@
 
 All notable changes to `Glacier.Storage` are documented here.
 
+## v1.2.0 (2026-12-09)
+
+- **Cold-Tier Archival Compression (`ColdArchiveBlockCodec`):** Added opt-in Native AOT `ColdArchiveBlockCodec` (`AdaptiveRangeOrder1` / `Order0`) backed by `Glacier.Codec 1.7.0` `AdaptiveRangeCodec` for cold string/JSON/text archival blocks while keeping hot paths (`BufferPool`, `SlottedPage`, `WalTransactionEngine`, `AlpCompressor`) untouched.
+
 ## Unreleased (2026-11-28)
 
 - Standardized `README.md`, `docs/manual.md`, `docs/architecture.md`, and `docs/benchmarks.md` with executed `--run-direct` benchmarks (`5734688`).
