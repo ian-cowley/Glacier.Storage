@@ -2,12 +2,12 @@
 
 # Glacier.Storage
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![.NET 10](https://img.shields.io/badge/.NET-10.0-purple.svg)](https://dotnet.microsoft.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0891b2.svg)](LICENSE)
+[![.NET 10+](https://img.shields.io/badge/.NET-10%2B-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Native AOT](https://img.shields.io/badge/Native%20AOT-Ready-brightgreen.svg)](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
-[![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-66fcf1.svg)](https://glaciersoftware.dev/)
+[![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-06b6d4.svg)](https://glaciersoftware.dev/)
 
-`Glacier.Storage` is a managed embedded storage kernel for .NET 10 with no native C dependencies (`e_sqlite3.dll` is not required). It pairs a multi-tier unmanaged buffer pool and group-commit write-ahead log (`WAL`) with slotted pages, lossless ALP float compression, FastLanes SIMD bit-unpacking, and transactional `TableStore` exports to Arrow IPC and Parquet via `Glacier.Formats`.
+`Glacier.Storage` is a managed embedded storage kernel for .NET 10+ with no native C dependencies (`e_sqlite3.dll` is not required). It pairs a multi-tier unmanaged buffer pool and group-commit write-ahead log (`WAL`) with slotted pages, lossless ALP float compression, FastLanes SIMD bit-unpacking, and transactional `TableStore` exports to Arrow IPC and Parquet via `Glacier.Formats`.
 
 It is built for embedded analytical tables, local checkpoints, and column stores that need predictable unmanaged page caching, crash recovery, and Native AOT builds in pure C#.
 
