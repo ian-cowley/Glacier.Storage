@@ -6,18 +6,23 @@
 [![.NET 10+](https://img.shields.io/badge/.NET-10%2B-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Native AOT](https://img.shields.io/badge/Native%20AOT-Ready-brightgreen.svg)](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
 [![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-06b6d4.svg)](https://glaciersoftware.dev/)
+[![Glacier Ecosystem](https://img.shields.io/badge/Glacier-Ecosystem-0891b2.svg)](https://github.com/ian-cowley/Glacier.Ecosystem)
 
-`Glacier.Storage` is a managed embedded storage kernel for .NET 10+ with no native C dependencies (`e_sqlite3.dll` is not required). It pairs a multi-tier unmanaged buffer pool and group-commit write-ahead log (`WAL`) with slotted pages, lossless ALP float compression, FastLanes SIMD bit-unpacking, and transactional `TableStore` exports to Arrow IPC and Parquet via `Glacier.Formats`.
+`Glacier.Storage` is a pure C# embedded storage kernel for .NET 10+ with zero native C dependencies (`e_sqlite3.dll` is not required). If your application needs local transactional tables, crash-recoverable logging, or compact binary checkpoints without shipping SQLite or C++ libraries, `TableStore` handles batch writes and exports in-process.
 
-It is built for embedded analytical tables, local checkpoints, and column stores that need predictable unmanaged page caching, crash recovery, and Native AOT builds in pure C#.
+Underneath `TableStore`, `BufferPool` pins 64-byte aligned unmanaged slabs (`4 KB`, `64 KB`, `2 MB`) governed by `ClockProPolicy` or `TwoQueuePolicy` and 32-bit `FrameLatch` locks. Mutations pass through a lock-split double-buffered `WalTransactionEngine` verified by hardware `Crc32c`, while `AlpCompressor` and `FastLanesBitUnpacker` pack lossless IEEE-754 float/double blocks with 64-bit zone maps.
 
-## Install
+![Glacier.Storage Architecture](assets/architecture.jpg)
+
+## Quick Start
+
+Install from NuGet:
 
 ```powershell
 dotnet add package Glacier.Storage
 ```
 
-## Quick Start
+Open a transactional `TableStore`, append an `ArrowRecordBatch`, commit to the WAL, and export to Parquet:
 
 ```csharp
 using Glacier.Formats.Arrow;
@@ -38,16 +43,14 @@ await store.CommitTransactionAsync(tx);
 store.ExportToParquet("data.parquet", CompressionCodec.Snappy);
 ```
 
-## What You Can Do
+## Key Capabilities
 
-- **Commit & export batches (`TableStore`):** Append `ArrowRecordBatch` data under WAL transactions (`BeginTransaction`, `AppendBatch`, `CommitTransactionAsync`), replay committed logs automatically on open, and stream to Arrow IPC (`ExportToArrowIpc`) or Parquet (`ExportToParquet`).
-- **Manage unmanaged pages (`BufferPool` & `SlottedPage`):** Pin 4 KB (`PageTier.Small`), 64 KB (`PageTier.Medium`), and 2 MB (`PageTier.Huge`) 64-byte aligned slabs with `ClockProPolicy` or `TwoQueuePolicy`, atomic shared/exclusive `FrameLatch` locks, and variable-length tuple storage in `SlottedPage`.
-- **Guarantee crash durability (`WalTransactionEngine` & `WalRecovery`):** Log `TxId` records verified by hardware `Crc32c`, flush via lock-split double buffering, and recover cleanly past torn tails.
-- **Compress floating-point columns (`AlpCompressor` & `FastLanesBitUnpacker`):** Encode lossless IEEE-754 `float` and `double` blocks (up to `65,535` values) using standard ALP / `ALP_RD` modes with 64-bit zone-map bounds and SIMD bit-unpacking.
-
-## Platform & Compatibility
-
-`Glacier.Storage` targets `.NET 10` (`net10.0`) with Native AOT readiness, relying strictly on managed `Glacier.Formats` without external native SQLite or C++ runtimes.
+| Subsystem | What It Handles | Core Mechanics |
+| :--- | :--- | :--- |
+| **`TableStore`** | Transactional append, WAL replay on open, and Arrow IPC / Parquet export | Coordinates `IBufferPool`, `IWalTransactionEngine`, and `ArrowSchema` |
+| **`BufferPool` & `SlottedPage`** | Unmanaged page caching and variable-length tuple storage (`<= 65,535 B`) | 64B-aligned `NativeMemory.AlignedAlloc` (`4 KB`/`64 KB`/`2 MB`), `ClockProPolicy`/`2Q`, `FrameLatch` |
+| **WAL & Recovery** | Lock-split group-commit durability and torn-tail crash recovery | `_flushLock` / `_appendLock` double buffering + hardware `Crc32c` |
+| **ALP & Bit-Unpacking** | Lossless `float`/`double` block compression (`<= 65,535` values) | `ALP` / `ALP_RD` + `Constant` frames, `ALP1` 48B zone-map headers, SIMD unpack |
 
 ## Benchmarks
 
@@ -62,17 +65,30 @@ Measured on this workstation (`.NET 10.0.15` Release x64, `AMD Ryzen AI 9 HX 370
 | `WalTransactionEngine` Group Commit | 50,000 transactions | 18 ms (2,740.9 K tx/s) |
 | `AlpCompressor` Float32 / Float64 | 1,000,000 values | 78.6 M / 117.1 M vals/s compress; 197.4 M / 183.7 M vals/s decompress |
 
-See [docs/benchmarks.md](docs/benchmarks.md) for full details and reproduction commands.
+Reproduce with `dotnet run --project benchmarks/Glacier.Storage.Benchmarks/Glacier.Storage.Benchmarks.csproj -c Release -- --run-direct`, and see [Benchmarks](docs/benchmarks.md) for full details.
 
-## Documentation
+## Go Deeper
 
+- [Tutorial 01: Getting Started](docs/tutorials/01_getting_started.md) — create a `TableStore`, pin pages, and compress float arrays with ALP
 - [User Manual](docs/manual.md) — `TableStore`, `BufferPool`, `SlottedPage`, `WalTransactionEngine`, `WalRecovery`, `AlpCompressor`, and `FastLanesBitUnpacker`
-- [Architecture](docs/architecture.md) — Aligned slab tiers, `ClockProPolicy` / `TwoQueuePolicy` state machines, lock-split WAL flush, and ALP layout
-- [Benchmarks](docs/benchmarks.md) — Complete `--run-direct` benchmark table
-- [Changelog](CHANGELOG.md) — Release history from `v1.0.0` through `v1.1.1`
+- [Architecture](docs/architecture.md) — slab tiers, `ClockProPolicy` / `TwoQueuePolicy` state machines, lock-split WAL flush, and ALP layout
+- [Benchmarks](docs/benchmarks.md) and [Changelog](CHANGELOG.md) — full `--run-direct` timings and release history (`v1.0.0`–`v1.1.1`)
 
-## License & Credits
+## Part of the Glacier Ecosystem
 
-Licensed under the [MIT License](LICENSE).
+`Glacier.Storage` provides the low-level unmanaged page cache, group-commit WAL, and ALP codecs used across the [Glacier Ecosystem](https://github.com/ian-cowley/Glacier.Ecosystem):
 
-Developed by Ian Cowley, Antigravity (Google DeepMind) and Claude.
+- [Glacier.Formats](https://github.com/ian-cowley/Glacier.Formats) — Parquet v1, Arrow IPC v1, Snappy, and CRC-32C primitives
+- [Glacier.Chrono](https://github.com/ian-cowley/Glacier.Chrono) — lock-free time-series engine delegating ALP compression to `Glacier.Storage`
+- [Glacier.Sql](https://github.com/ian-cowley/Glacier.Sql) — embedded transactional T-SQL engine over Polaris DataFrames
+- [Glacier.DocTree](https://github.com/ian-cowley/Glacier.DocTree) — hierarchical Markdown parser and `.gdoc` binary store
+
+## Credits & Support
+
+Created by **Ian Cowley** — **[Glacier Software](https://glaciersoftware.dev/)** · MIT License ([LICENSE](LICENSE))  
+Developed with Antigravity (Google DeepMind) and Claude.
+
+- **Website & Docs:** [glaciersoftware.dev](https://glaciersoftware.dev/)
+- **All Repositories:** [github.com/ian-cowley](https://github.com/ian-cowley)
+- **GitHub Sponsors:** [github.com/sponsors/ian-cowley](https://github.com/sponsors/ian-cowley)
+- **Buy Me a Coffee:** [buymeacoffee.com/glaciersoftware](https://buymeacoffee.com/glaciersoftware)
