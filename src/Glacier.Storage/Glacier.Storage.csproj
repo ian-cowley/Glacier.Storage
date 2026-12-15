@@ -12,8 +12,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>Glacier.Storage</PackageId>
-    <Version>1.2.0</Version>
-    <PackageReleaseNotes>v1.2.0: Added opt-in Native AOT ColdArchiveBlockCodec backed by Glacier.Codec 1.7.0 AdaptiveRangeCodec (Order-1/Order-0) for cold text/JSON archival blocks while keeping hot paths untouched.</PackageReleaseNotes>
+    <Version>1.2.1</Version>
+    <PackageReleaseNotes>v1.2.1: Aligned Glacier.Formats 2.0.0 package dependency.</PackageReleaseNotes>
     <Authors>Ian Cowley</Authors>
     <Company>Glacier High-Performance Ecosystem</Company>
     <Description>Pure C# .NET 10 zero-allocation ACID database engine kernel with Clock-Pro buffer pool, write-ahead logging (WAL), slotted page storage, and table store.</Description>
