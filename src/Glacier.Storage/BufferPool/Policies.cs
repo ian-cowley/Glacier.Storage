@@ -255,7 +255,8 @@ public sealed class TwoQueuePolicy : IPageReplacementPolicy
     private readonly int _kinLimit;
     private readonly int _koutLimit;
 
-    private readonly Queue<int> _a1In = new();
+    private readonly LinkedList<int> _a1In = new();
+    private readonly Dictionary<int, LinkedListNode<int>> _a1InNodes = new();
     private readonly HashSet<PageId> _a1Out = new();
     private readonly Queue<PageId> _a1OutQueue = new();
     private readonly LinkedList<int> _am = new();
@@ -301,7 +302,10 @@ public sealed class TwoQueuePolicy : IPageReplacementPolicy
                 {
                     // Enter A1in
                     frame.Status = PageStatus.Cold;
-                    _a1In.Enqueue(idx);
+                    if (!_a1InNodes.ContainsKey(idx))
+                    {
+                        _a1InNodes[idx] = _a1In.AddLast(idx);
+                    }
                 }
             }
         }
@@ -312,18 +316,23 @@ public sealed class TwoQueuePolicy : IPageReplacementPolicy
     {
         lock (_sync)
         {
-            // If A1in size >= kinLimit, evict from A1in head
+            // If A1in size >= kinLimit, scan A1in from head without dropping the chosen candidate
+            // (it stays tracked until OnEvict confirms eviction succeeded).
             if (_a1In.Count >= _kinLimit)
             {
-                int count = _a1In.Count;
-                for (int i = 0; i < count; i++)
+                var a1Curr = _a1In.First;
+                while (a1Curr != null)
                 {
-                    int candidate = _a1In.Dequeue();
+                    int candidate = a1Curr.Value;
+                    var next = a1Curr.Next;
                     if (frames[candidate].IsEvictable)
                     {
+                        // Move to tail so repeated retries don't starve other frames
+                        _a1In.Remove(a1Curr);
+                        _a1In.AddLast(a1Curr);
                         return candidate;
                     }
-                    _a1In.Enqueue(candidate);
+                    a1Curr = next;
                 }
             }
 
@@ -339,16 +348,19 @@ public sealed class TwoQueuePolicy : IPageReplacementPolicy
                 curr = curr.Previous;
             }
 
-            // Fallback to any evictable frame in A1in (re-enqueue pinned frames)
-            int remaining = _a1In.Count;
-            for (int i = 0; i < remaining; i++)
+            // Fallback to any evictable frame in A1in (without removing until OnEvict)
+            var fallbackCurr = _a1In.First;
+            while (fallbackCurr != null)
             {
-                int candidate = _a1In.Dequeue();
+                int candidate = fallbackCurr.Value;
+                var next = fallbackCurr.Next;
                 if (frames[candidate].IsEvictable)
                 {
+                    _a1In.Remove(fallbackCurr);
+                    _a1In.AddLast(fallbackCurr);
                     return candidate;
                 }
-                _a1In.Enqueue(candidate);
+                fallbackCurr = next;
             }
 
             // Fallback: check all frames
@@ -376,6 +388,10 @@ public sealed class TwoQueuePolicy : IPageReplacementPolicy
             }
             else
             {
+                if (_a1InNodes.Remove(idx, out var a1Node))
+                {
+                    _a1In.Remove(a1Node);
+                }
                 // Evicted from A1in -> add to A1out history
                 if (_a1Out.Count >= _koutLimit && _a1OutQueue.Count > 0)
                 {

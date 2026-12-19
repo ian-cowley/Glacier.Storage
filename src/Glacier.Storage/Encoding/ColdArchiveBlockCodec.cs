@@ -66,10 +66,22 @@ public static class ColdArchiveBlockCodec
         return written == buffer.Length ? buffer : buffer.AsSpan(0, written).ToArray();
     }
 
+    /// <summary>Default maximum decompressed UTF-8 length (64 MiB) for <see cref="DecompressUtf8(ReadOnlySpan{byte})"/>.</summary>
+    public const int DefaultMaxDecompressedUtf8Bytes = 64 * 1024 * 1024;
+
     /// <summary>Decompresses a cold-archive block back into its exact UTF-8 string.</summary>
     public static string DecompressUtf8(ReadOnlySpan<byte> compressedBlock)
+        => DecompressUtf8(compressedBlock, DefaultMaxDecompressedUtf8Bytes);
+
+    /// <summary>Decompresses a cold-archive block back into its exact UTF-8 string with an explicit size cap.</summary>
+    public static string DecompressUtf8(ReadOnlySpan<byte> compressedBlock, int maxDecompressedBytes)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxDecompressedBytes);
         int len = GetDecompressedLength(compressedBlock);
+        if (len < 0 || len > maxDecompressedBytes)
+        {
+            throw new System.IO.InvalidDataException($"Cold-archive UTF-8 payload length ({len}) exceeds limit ({maxDecompressedBytes}).");
+        }
         if (len == 0)
         {
             return string.Empty;
