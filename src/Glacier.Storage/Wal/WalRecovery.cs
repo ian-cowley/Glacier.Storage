@@ -32,6 +32,8 @@ public sealed class WalRecoveryResult
 /// </summary>
 public static class WalRecovery
 {
+    /// <summary>Maximum allowed byte length of a single WAL record payload (64 MiB).</summary>
+    public const int MaxWalRecordBytes = 64 * 1024 * 1024;
     /// <summary>
     /// Scans <paramref name="logStream"/> from the beginning, validates CRC-32C checksums,
     /// stops cleanly at any torn/corrupt tail, and returns committed update records in LSN order.
@@ -106,7 +108,7 @@ public static class WalRecovery
                     ReadOnlySpan<byte> remaining = buffer.AsSpan(parsedOffset, validBytes - parsedOffset);
                     if (!WalRecord.TryDeserialize(remaining, out WalRecord record, out int bytesConsumed))
                     {
-                        if (!eof && IsPotentiallyIncompleteRecord(remaining, out int neededBytes))
+                        if (!eof && IsPotentiallyIncompleteRecord(remaining, streamLength, fileOffset, out int neededBytes))
                         {
                             needMoreBytes = true;
                             int leftoverBytes = validBytes - parsedOffset;
@@ -183,10 +185,12 @@ public static class WalRecovery
                 }
             }
 
-            // Filter committed update records in LSN order
+            // Filter committed update records in LSN order (skipping transactions later aborted)
             foreach (var rec in allRecords)
             {
-                if (result.CommittedTransactions.Contains(rec.TxId) && rec.Type == WalRecordType.Update)
+                if (rec.Type == WalRecordType.Update &&
+                    txStatus.TryGetValue(rec.TxId, out WalRecordType status) &&
+                    status == WalRecordType.Commit)
                 {
                     result.CommittedRecords.Add(rec);
                 }
@@ -200,7 +204,7 @@ public static class WalRecovery
         }
     }
 
-    private static bool IsPotentiallyIncompleteRecord(ReadOnlySpan<byte> remaining, out int neededBytes)
+    private static bool IsPotentiallyIncompleteRecord(ReadOnlySpan<byte> remaining, long streamLength, long fileOffset, out int neededBytes)
     {
         neededBytes = Math.Max(4096, WalRecord.HeaderSize + WalRecord.FooterSize);
         if (remaining.Length < 4)
@@ -226,7 +230,7 @@ public static class WalRecovery
         }
 
         int payloadLen = BinaryPrimitives.ReadInt32LittleEndian(remaining.Slice(21, 4));
-        if (payloadLen < 0)
+        if (payloadLen < 0 || payloadLen > MaxWalRecordBytes)
         {
             return false;
         }
@@ -235,6 +239,15 @@ public static class WalRecovery
         if (total64 > Array.MaxLength)
         {
             return false;
+        }
+
+        if (streamLength >= 0)
+        {
+            long remainingInStream = (streamLength - fileOffset) + remaining.Length;
+            if (total64 > remainingInStream)
+            {
+                return false;
+            }
         }
 
         if (total64 > remaining.Length)

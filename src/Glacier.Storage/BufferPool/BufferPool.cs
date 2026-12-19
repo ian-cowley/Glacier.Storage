@@ -38,6 +38,32 @@ public sealed unsafe class BufferPool : IBufferPool
     private int _nextPageNumber = 0;
     private readonly int _defaultFileId = 1;
     private int _disposed;
+    private int _activeOps;
+    private int _freed;
+
+    private void EnterActiveOp()
+    {
+        Interlocked.Increment(ref _activeOps);
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            Interlocked.Decrement(ref _activeOps);
+            throw new ObjectDisposedException(nameof(BufferPool));
+        }
+    }
+
+    private void ExitActiveOp() => Interlocked.Decrement(ref _activeOps);
+
+    private bool HasAnyPinnedFrame()
+    {
+        for (int i = 0; i < _frames.Length; i++)
+        {
+            if (_frames[i].PinCount > 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /// <summary>Gets the maximum number of resident frames in this pool.</summary>
     public int PoolSize => _poolSize;
@@ -111,7 +137,19 @@ public sealed unsafe class BufferPool : IBufferPool
     /// <inheritdoc />
     public PagePin PinPage(PageId pageId, LockMode mode)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        EnterActiveOp();
+        try
+        {
+            return PinPageCore(pageId, mode);
+        }
+        finally
+        {
+            ExitActiveOp();
+        }
+    }
+
+    private PagePin PinPageCore(PageId pageId, LockMode mode)
+    {
         if (pageId.PageNumber < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(pageId), "PageNumber cannot be negative.");
@@ -273,8 +311,19 @@ public sealed unsafe class BufferPool : IBufferPool
     /// <inheritdoc />
     public PageId AllocatePage()
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        EnterActiveOp();
+        try
+        {
+            return AllocatePageCore();
+        }
+        finally
+        {
+            ExitActiveOp();
+        }
+    }
 
+    private PageId AllocatePageCore()
+    {
         int pageNum = Interlocked.Increment(ref _nextPageNumber);
         var pageId = new PageId(_defaultFileId, pageNum);
 
@@ -417,8 +466,19 @@ public sealed unsafe class BufferPool : IBufferPool
     /// <inheritdoc />
     public void FlushPage(PageId pageId)
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        EnterActiveOp();
+        try
+        {
+            FlushPageCore(pageId);
+        }
+        finally
+        {
+            ExitActiveOp();
+        }
+    }
 
+    private void FlushPageCore(PageId pageId)
+    {
         if (_pageTable.TryGetValue(pageId, out int frameIdx))
         {
             BufferFrame frame = _frames[frameIdx];
@@ -456,8 +516,15 @@ public sealed unsafe class BufferPool : IBufferPool
     /// <inheritdoc />
     public void Checkpoint()
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        CheckpointCore(skipExclusiveLocked: false);
+        EnterActiveOp();
+        try
+        {
+            CheckpointCore(skipExclusiveLocked: false);
+        }
+        finally
+        {
+            ExitActiveOp();
+        }
     }
 
     private void CheckpointCore(bool skipExclusiveLocked)
@@ -625,7 +692,19 @@ public sealed unsafe class BufferPool : IBufferPool
             }
             else
             {
-                byte[] buf = _inMemoryStore.GetOrAdd(frame.PageId, _ => ArrayPool<byte>.Shared.Rent(_pageSize));
+                if (!_inMemoryStore.TryGetValue(frame.PageId, out byte[]? buf))
+                {
+                    byte[] rented = ArrayPool<byte>.Shared.Rent(_pageSize);
+                    if (_inMemoryStore.TryAdd(frame.PageId, rented))
+                    {
+                        buf = rented;
+                    }
+                    else
+                    {
+                        ArrayPool<byte>.Shared.Return(rented);
+                        buf = _inMemoryStore[frame.PageId];
+                    }
+                }
                 new ReadOnlySpan<byte>(frame.MemoryPtr, _pageSize).CopyTo(buf.AsSpan(0, _pageSize));
             }
         }
@@ -696,7 +775,37 @@ public sealed unsafe class BufferPool : IBufferPool
 
     private void Dispose(bool disposing)
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        Interlocked.Exchange(ref _disposed, 1);
+
+        if (Volatile.Read(ref _freed) != 0)
+        {
+            return;
+        }
+
+        // Wait for in-flight operations and active PagePins to drain before freeing native slab memory.
+        var spin = new SpinWait();
+        long deadlineTicks = Environment.TickCount64 + 5000;
+        while (Volatile.Read(ref _activeOps) > 0 || HasAnyPinnedFrame())
+        {
+            if (Environment.TickCount64 >= deadlineTicks)
+            {
+                if (disposing)
+                {
+                    throw new InvalidOperationException("Cannot dispose BufferPool while pages are still pinned or operations are in flight.");
+                }
+                return;
+            }
+            if (spin.NextSpinWillYield)
+            {
+                Thread.Sleep(1);
+            }
+            else
+            {
+                spin.SpinOnce();
+            }
+        }
+
+        if (Interlocked.Exchange(ref _freed, 1) != 0)
         {
             return;
         }

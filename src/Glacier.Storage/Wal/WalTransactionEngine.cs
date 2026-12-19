@@ -36,6 +36,7 @@ public sealed class WalTransactionEngine : IWalTransactionEngine
     private readonly Timer _groupCommitTimer;
     private readonly bool _leaveOpen;
     private int _disposed;
+    private Exception? _fatalFlushError;
 
     /// <summary>Gets the highest log sequence number assigned so far.</summary>
     public ulong CurrentLsn => Volatile.Read(ref _currentLsn);
@@ -75,7 +76,17 @@ public sealed class WalTransactionEngine : IWalTransactionEngine
         _nextTxId = initialTxId;
         _activeBuffer = new byte[_bufferCapacity];
         _flushBuffer = new byte[_bufferCapacity];
-        _groupCommitTimer = new Timer(_ => FlushInternal(allowWhenDisposing: false), null, groupCommitIntervalMs, groupCommitIntervalMs);
+        _groupCommitTimer = new Timer(_ =>
+        {
+            try
+            {
+                FlushInternal(allowWhenDisposing: false);
+            }
+            catch (Exception ex)
+            {
+                FaultPendingCommits(ex);
+            }
+        }, null, groupCommitIntervalMs, groupCommitIntervalMs);
     }
 
     /// <inheritdoc />
@@ -119,8 +130,30 @@ public sealed class WalTransactionEngine : IWalTransactionEngine
             return new ValueTask(tcs.Task);
         }
 
-        // Trigger immediate flush
-        FlushInternal(allowWhenDisposing: false);
+        // Trigger immediate flush and propagate failure to pending waiters so none leak
+        try
+        {
+            FlushInternal(allowWhenDisposing: false);
+        }
+        catch (Exception ex)
+        {
+            FaultPendingCommits(ex);
+            if (_pendingCommits.TryRemove(commitLsn, out _))
+            {
+                tcs.TrySetException(ex);
+            }
+            return new ValueTask(tcs.Task);
+        }
+
+        Exception? fatal = Volatile.Read(ref _fatalFlushError);
+        if (fatal != null)
+        {
+            if (_pendingCommits.TryRemove(commitLsn, out _))
+            {
+                tcs.TrySetException(fatal);
+            }
+            return new ValueTask(tcs.Task);
+        }
 
         if (Volatile.Read(ref _flushedLsn) >= commitLsn)
         {
@@ -295,6 +328,18 @@ public sealed class WalTransactionEngine : IWalTransactionEngine
         }
 
         NotifyPendingCommits(currentFlushed);
+    }
+
+    private void FaultPendingCommits(Exception ex)
+    {
+        Interlocked.CompareExchange(ref _fatalFlushError, ex, null);
+        foreach (var kvp in _pendingCommits)
+        {
+            if (_pendingCommits.TryRemove(kvp.Key, out var tcs))
+            {
+                tcs.TrySetException(ex);
+            }
+        }
     }
 
     private void NotifyPendingCommits(ulong flushedLsn)
