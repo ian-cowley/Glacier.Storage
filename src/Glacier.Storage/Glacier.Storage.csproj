@@ -12,8 +12,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>Glacier.Storage</PackageId>
-    <Version>1.2.1</Version>
-    <PackageReleaseNotes>v1.2.1: Aligned Glacier.Formats 2.0.0 package dependency.</PackageReleaseNotes>
+    <Version>1.3.0</Version>
+    <PackageReleaseNotes>v1.3.0: Added ARM64 NEON (AdvSimd) standalone 64-byte TBL paths for FastLanesBitUnpacker16/64 with M6 parity tests; aligned Glacier.Codec 1.8.0 and Glacier.Formats 2.1.0 dependencies.</PackageReleaseNotes>
     <Authors>Ian Cowley</Authors>
     <Company>Glacier High-Performance Ecosystem</Company>
     <Description>Pure C# .NET 10 zero-allocation ACID database engine kernel with Clock-Pro buffer pool, write-ahead logging (WAL), slotted page storage, and table store.</Description>
