@@ -2,6 +2,12 @@
 
 All notable changes to `Glacier.Storage` are documented here.
 
+## v1.3.0 (2026-12-21)
+
+- Added ARM64 NEON (`AdvSimd`) standalone 64-byte TBL unpacking paths (`Unpack16_AdvSimd`, `Unpack8_64_AdvSimd`) and lookup tables in `FastLanesBitUnpacker`, plus byte-permutation reference paths and Apple M6 parity tests (`Arm64NeonParityTests.cs`).
+- Aligned `Glacier.Codec` (`1.7.0` -> `1.8.0`) and `Glacier.Formats` (`2.0.0` -> `2.1.0`) package dependencies.
+- Apple M6 NEON benchmarks (`.NET 10.0.16`, `macOS 27.3.0`, L1-hot single `1 KiB` tile reused `1024x` for `1M` elements): `fastlanes_unpack16_u32` (8-bit) at `0.0151 ms` median (`277.77 GB/s` out, `3.10x` vs scalar) and `fastlanes_unpack8_u64` (12-bit) at `0.0134 ms` median (`628.36 GB/s` out, `1.98x` vs scalar).
+
 ## v1.2.1 (2026-12-15)
 
 - Aligned `Glacier.Formats` (`2.0.0`) package dependency.
